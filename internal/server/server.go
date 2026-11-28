@@ -14,6 +14,7 @@ import (
 	"github.com/medunes/docker-dns/internal/cache"
 	"github.com/medunes/docker-dns/internal/config"
 	"github.com/medunes/docker-dns/internal/docker"
+	"github.com/medunes/docker-dns/internal/logbuf"
 	"github.com/medunes/docker-dns/internal/monitor"
 	"github.com/miekg/dns"
 	"golang.org/x/sync/singleflight"
@@ -30,16 +31,22 @@ type Server struct {
 	forwarder *Forwarder
 	rateLim   *RateLimiter
 	monitor   *monitor.Monitor
+	logBuf    *logbuf.Buffer
+	startedAt time.Time
 }
 
 // New constructs a Server. All arguments are required.
 func New(cfg *config.Config, c *cache.Cache, dc docker.Client, log *slog.Logger) *Server {
 	s := &Server{
-		cfg:     cfg,
-		cache:   c,
-		docker:  dc,
-		log:     log,
-		metrics: newMetrics(),
+		cfg:       cfg,
+		cache:     c,
+		docker:    dc,
+		log:       log,
+		metrics:   newMetrics(),
+		startedAt: time.Now().UTC(),
+	}
+	if cfg.StatusLogSize > 0 {
+		s.logBuf = logbuf.New(cfg.StatusLogSize)
 	}
 	s.forwarder = newForwarder(cfg.Resolvers, cfg.ForwardTimeout, log, s.metrics)
 	if cfg.RateLimit > 0 {
@@ -53,6 +60,25 @@ func New(cfg *config.Config, c *cache.Cache, dc docker.Client, log *slog.Logger)
 		s.monitor = monitor.New(cfg, prober, log)
 	}
 	return s
+}
+
+// SetLogBuffer replaces the server's in-memory log buffer (e.g. with one shared
+// with an slog tee handler in main).
+func (s *Server) SetLogBuffer(buf *logbuf.Buffer) {
+	s.logBuf = buf
+}
+
+func (s *Server) recordDNSLog(level, msg string, attrs map[string]any) {
+	if s.logBuf == nil {
+		return
+	}
+	s.logBuf.Add(logbuf.Entry{
+		Timestamp: time.Now().UTC(),
+		Level:     level,
+		Source:    "dns",
+		Message:   msg,
+		Attrs:     attrs,
+	})
 }
 
 // Run starts the DNS servers (UDP + TCP), the optional HTTP server, and the
@@ -146,6 +172,9 @@ func (s *Server) newHTTPServer() *http.Server {
 	mux.HandleFunc("/metrics", s.httpMetrics)
 	mux.HandleFunc("/monitor", s.httpMonitor)
 	mux.HandleFunc("/monitor/run", s.httpMonitorRun)
+	mux.HandleFunc("/status", s.httpStatus)
+	mux.HandleFunc("/status/data", s.httpStatusData)
+	mux.HandleFunc("/logs", s.httpLogs)
 	return &http.Server{
 		Addr:         s.cfg.HTTPAddr,
 		Handler:      mux,
