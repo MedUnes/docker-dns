@@ -37,6 +37,38 @@ func TestValidate(t *testing.T) {
 		{"negative rate limit", func(c *Config) { c.RateLimit = -1 }, true},
 		{"zero rate burst", func(c *Config) { c.RateBurst = 0 }, true},
 		{"invalid log level", func(c *Config) { c.LogLevel = "verbose" }, true},
+		{"monitor valid", func(c *Config) {
+			c.MonitorEnabled = true
+			c.MonitorInterval = 10 * time.Minute
+			c.MonitorTimeout = 5 * time.Second
+			c.MonitorInternetIPs = []string{"1.1.1.1", "8.8.8.8:443"}
+			c.MonitorPublicDNS = []string{"1.1.1.1", "8.8.8.8:53"}
+		}, false},
+		{"monitor zero interval", func(c *Config) {
+			c.MonitorEnabled = true
+			c.MonitorInterval = 0
+			c.MonitorTimeout = 5 * time.Second
+		}, true},
+		{"monitor zero timeout", func(c *Config) {
+			c.MonitorEnabled = true
+			c.MonitorInterval = 10 * time.Minute
+			c.MonitorTimeout = 0
+		}, true},
+		{"monitor invalid internet IP", func(c *Config) {
+			c.MonitorEnabled = true
+			c.MonitorInterval = 10 * time.Minute
+			c.MonitorTimeout = 5 * time.Second
+			c.MonitorInternetIPs = []string{"not-an-ip"}
+		}, true},
+		{"monitor invalid public DNS", func(c *Config) {
+			c.MonitorEnabled = true
+			c.MonitorInterval = 10 * time.Minute
+			c.MonitorTimeout = 5 * time.Second
+			c.MonitorPublicDNS = []string{"dns.google"}
+		}, true},
+		{"negative status log size", func(c *Config) { c.StatusLogSize = -1 }, true},
+		{"negative status log limit", func(c *Config) { c.StatusLogLimit = -1 }, true},
+		{"negative status refresh", func(c *Config) { c.StatusRefresh = -1 }, true},
 	}
 
 	for _, tt := range tests {
