@@ -14,6 +14,7 @@ import (
 	"github.com/medunes/docker-dns/internal/cache"
 	"github.com/medunes/docker-dns/internal/config"
 	"github.com/medunes/docker-dns/internal/docker"
+	"github.com/medunes/docker-dns/internal/monitor"
 	"github.com/miekg/dns"
 	"golang.org/x/sync/singleflight"
 )
@@ -28,6 +29,7 @@ type Server struct {
 	sfGroup   singleflight.Group
 	forwarder *Forwarder
 	rateLim   *RateLimiter
+	monitor   *monitor.Monitor
 }
 
 // New constructs a Server. All arguments are required.
@@ -43,11 +45,19 @@ func New(cfg *config.Config, c *cache.Cache, dc docker.Client, log *slog.Logger)
 	if cfg.RateLimit > 0 {
 		s.rateLim = newRateLimiter(cfg.RateLimit, cfg.RateBurst, log)
 	}
+	if cfg.MonitorEnabled {
+		var prober docker.MonitorClient
+		if p, ok := dc.(docker.MonitorClient); ok {
+			prober = p
+		}
+		s.monitor = monitor.New(cfg, prober, log)
+	}
 	return s
 }
 
-// Run starts the DNS servers (UDP + TCP) and the optional HTTP server.
-// It blocks until ctx is cancelled, then performs a graceful drain.
+// Run starts the DNS servers (UDP + TCP), the optional HTTP server, and the
+// optional periodic connectivity monitor. It blocks until ctx is cancelled,
+// then performs a graceful drain.
 func (s *Server) Run(ctx context.Context) error {
 	mux := dns.NewServeMux()
 	mux.HandleFunc(".", s.handleQuery)
@@ -91,8 +101,19 @@ func (s *Server) Run(ctx context.Context) error {
 		}()
 	}
 
+	bgCtx, bgCancel := context.WithCancel(ctx)
+	defer bgCancel()
+
 	if s.rateLim != nil {
-		go s.rateLim.cleanupLoop(ctx)
+		go s.rateLim.cleanupLoop(bgCtx)
+	}
+
+	if s.monitor != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.monitor.Run(bgCtx)
+		}()
 	}
 
 	select {
@@ -100,9 +121,11 @@ func (s *Server) Run(ctx context.Context) error {
 		s.log.Info("shutdown signal received")
 	case err := <-errCh:
 		s.log.Error("server error", "error", err)
+		bgCancel()
 		return err
 	}
 
+	bgCancel()
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -121,17 +144,89 @@ func (s *Server) newHTTPServer() *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", s.httpHealth)
 	mux.HandleFunc("/metrics", s.httpMetrics)
+	mux.HandleFunc("/monitor", s.httpMonitor)
+	mux.HandleFunc("/monitor/run", s.httpMonitorRun)
 	return &http.Server{
 		Addr:         s.cfg.HTTPAddr,
 		Handler:      mux,
 		ReadTimeout:  5 * time.Second,
-		WriteTimeout: 5 * time.Second,
+		WriteTimeout: 30 * time.Second,
 	}
 }
 
 func (s *Server) httpHealth(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write([]byte(`{"status":"ok"}`))
+	if s.monitor == nil {
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+		return
+	}
+
+	report, ok := s.monitor.Latest()
+	if !ok {
+		_, _ = w.Write([]byte(`{"status":"ok","monitor":{"status":"pending"}}`))
+		return
+	}
+
+	overall := "ok"
+	if report.Status == monitor.StatusWarn || report.Status == monitor.StatusFail {
+		overall = "degraded"
+	}
+
+	payload := map[string]any{
+		"status": overall,
+		"monitor": map[string]any{
+			"status":    report.Status,
+			"diagnosis": report.Diagnosis,
+			"last_run":  report.Timestamp,
+			"dns_drift": report.Drift.Detected,
+		},
+	}
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func (s *Server) httpMonitor(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		_, _ = w.Write([]byte(`{"error":"method not allowed; use GET"}`))
+		return
+	}
+	if s.monitor == nil {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"connectivity monitor is disabled"}`))
+		return
+	}
+
+	if r.URL.Query().Get("refresh") == "true" {
+		report := s.monitor.RunOnce(r.Context())
+		_ = json.NewEncoder(w).Encode(report)
+		return
+	}
+
+	report, ok := s.monitor.Latest()
+	if !ok {
+		report = s.monitor.RunOnce(r.Context())
+	}
+	_ = json.NewEncoder(w).Encode(report)
+}
+
+func (s *Server) httpMonitorRun(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		_, _ = w.Write([]byte(`{"error":"method not allowed; use POST"}`))
+		return
+	}
+	if s.monitor == nil {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"connectivity monitor is disabled"}`))
+		return
+	}
+
+	report := s.monitor.RunOnce(r.Context())
+	_ = json.NewEncoder(w).Encode(report)
 }
 
 func (s *Server) httpMetrics(w http.ResponseWriter, _ *http.Request) {
@@ -146,6 +241,16 @@ func (s *Server) httpMetrics(w http.ResponseWriter, _ *http.Request) {
 		"forward_queries": s.metrics.ForwardQueries.Load(),
 		"forward_errors":  s.metrics.ForwardErrors.Load(),
 		"rate_limited":    s.metrics.RateLimited.Load(),
+		"monitor_enabled": s.monitor != nil,
+	}
+	if s.monitor != nil {
+		ms := s.monitor.Stats()
+		payload["monitor_runs_total"] = ms.RunsTotal
+		payload["monitor_failures_total"] = ms.FailuresTotal
+		payload["monitor_warnings_total"] = ms.WarningsTotal
+		payload["monitor_dns_drift_total"] = ms.DNSDriftTotal
+		payload["monitor_last_status"] = string(ms.LastStatus)
+		payload["monitor_last_run_unix"] = ms.LastRunUnix
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(payload)
