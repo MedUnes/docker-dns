@@ -15,7 +15,7 @@ between containers and the host.
 - **Fallback DNS**: Forwards non-Docker queries in parallel to configurable upstream resolvers (default: `8.8.8.8`, `1.1.1.1`, `8.8.4.4`), returning the first successful response.
 - **Caching**: TTL-based DNS cache with background eviction, size limits, and hit/miss telemetry.
 - **Rate Limiting**: Per-IP token-bucket rate limiter with automatic idle cleanup.
-- **Health, Metrics & Connectivity Monitor**: HTTP server on `:8080` exposes `/health`, `/metrics`, `/monitor`, and `POST /monitor/run`. Runs periodic (default `10m`) checks across host/Docker DNS settings (with drift & loopback detection), Local/LAN hosts, Internet connectivity, configured resolvers vs. public DNS, and Docker daemon/container DNS probes with root-cause diagnosis.
+- **Health, Metrics, Status Page & Connectivity Monitor**: HTTP server on `:8080` exposes `/status` (dashboard-ready HTML status page with recent DNS logs), `/logs`, `/health`, `/metrics`, `/monitor`, and `POST /monitor/run`. Runs periodic (default `10m`) checks across host/Docker DNS settings (with drift & loopback detection), Local/LAN hosts, Internet connectivity, configured resolvers vs. public DNS, and Docker daemon/container DNS probes with root-cause diagnosis.
 - **UDP + TCP**: Full DNS protocol support with EDNS0 handling and proper truncation.
 - **Debian Package**: `.deb` package with automatic systemd integration and clean uninstall.
 - **Tested on 12 Configurations**: Full install -> resolve -> uninstall lifecycle CI on Ubuntu 20.04/22.04/24.04 and Debian 11/12/13, both server and desktop variants.
@@ -241,6 +241,12 @@ examples for custom resolvers (dnsmasq, unbound, Pi-hole).
          Comma-separated probe images tried in order for ephemeral Docker checks (default "busybox:latest,alpine:latest")
      -monitor-docker-pull
          Allow pulling a Docker probe image if none is cached locally
+     -status-log-size int
+         Max recent DNS/monitor log entries kept in memory for /status and /logs (default 200)
+     -status-log-limit int
+         Default number of recent log entries displayed on /status (override with ?logs=N) (default 25)
+     -status-refresh int
+         Default auto-refresh interval in seconds for /status (0 disables; override with ?refresh=N) (default 30)
    ```
 - P.S: `sudo` (or `root`) is required as the server will be listening on port `53`, which is
   a [previewed port](https://www.w3.org/Daemon/User/Installation/PrivilegedPorts.html)
@@ -254,10 +260,21 @@ examples for custom resolvers (dnsmasq, unbound, Pi-hole).
 - **Host & Docker DNS Settings + Drift Detection**: Parses `/etc/resolv.conf` and `/etc/docker/daemon.json`, warns when host `resolv.conf` is loopback-only (`127.0.0.53`/`127.0.0.1`) without explicit `"dns"` in `daemon.json`, and detects configuration drift via deterministic fingerprinting.
 - **Root-Cause Diagnosis**: Correlates raw public IP reachability (`1.1.1.1`/`8.8.8.8`), HTTP reachability, host OS lookups, direct configured resolver queries, direct public DNS queries, LAN probes, and Docker probes to isolate WAN outages, port 53 filtering, upstream resolver issues, host NSS issues, and Docker DNS/NAT failures.
 - **Offline-Safe Docker Probing**: Pings the Docker daemon API and optionally probes DNS inside an existing container (`-monitor-docker-container`) or an ephemeral probe container (`busybox:latest` / `alpine:latest`). Images are **never** auto-pulled unless `-monitor-docker-pull` is explicitly enabled; if none are cached locally, the container probe is cleanly skipped.
+- **Dashboard-Ready Status Page (`/status`)**: Self-contained dark-mode status page showing all live DNS healthpoints, root-cause diagnosis, server metrics, and the last `N` relevant DNS & monitor log entries (configurable via `-status-log-limit` or `?logs=N`, with configurable auto-refresh via `-status-refresh` or `?refresh=N`).
 
 ### HTTP Endpoints
 
 ```bash
+# Live HTML health status page for monitoring dashboard rotation
+# Optional query params: ?logs=25&refresh=30&source=dns&level=warn
+open http://localhost:8080/status
+
+# Combined JSON backing /status auto-refresh
+curl -s "http://localhost:8080/status/data?logs=25" | jq .
+
+# Recent DNS & monitor log entries (supports ?limit=N, ?source=dns|monitor|server, ?level=info|warn|error)
+curl -s "http://localhost:8080/logs?limit=25" | jq .
+
 # Service health + latest monitor summary
 curl -s http://localhost:8080/health | jq .
 

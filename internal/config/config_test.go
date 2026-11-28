@@ -66,6 +66,9 @@ func TestValidate(t *testing.T) {
 			c.MonitorTimeout = 5 * time.Second
 			c.MonitorPublicDNS = []string{"dns.google"}
 		}, true},
+		{"negative status log size", func(c *Config) { c.StatusLogSize = -1 }, true},
+		{"negative status log limit", func(c *Config) { c.StatusLogLimit = -1 }, true},
+		{"negative status refresh", func(c *Config) { c.StatusRefresh = -1 }, true},
 	}
 
 	for _, tt := range tests {

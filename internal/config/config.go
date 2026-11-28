@@ -62,6 +62,13 @@ type Config struct {
 	MonitorDockerProbeImages []string
 	// MonitorDockerPull allows pulling a probe image when none of MonitorDockerProbeImages are cached locally.
 	MonitorDockerPull bool
+
+	// StatusLogSize is the maximum number of recent DNS/monitor log entries kept in memory.
+	StatusLogSize int
+	// StatusLogLimit is the default number of recent log entries shown on /status (overridable via ?logs=N).
+	StatusLogLimit int
+	// StatusRefresh is the default auto-refresh interval in seconds for /status (0 disables; overridable via ?refresh=N).
+	StatusRefresh int
 }
 
 // Load parses flags and returns a validated Config.
@@ -92,6 +99,9 @@ func Load() (*Config, error) {
 		monitorDockerNet  = flag.String("monitor-docker-network", "", "Optional Docker network for ephemeral probe container")
 		monitorDockerImgs = flag.String("monitor-docker-probe-images", "busybox:latest,alpine:latest", "Comma-separated probe images tried in order for ephemeral Docker checks")
 		monitorDockerPull = flag.Bool("monitor-docker-pull", false, "Allow pulling a Docker probe image if none is cached locally")
+		statusLogSize     = flag.Int("status-log-size", 200, "Max recent DNS/monitor log entries kept in memory for /status and /logs")
+		statusLogLimit    = flag.Int("status-log-limit", 25, "Default number of recent log entries displayed on /status (override with ?logs=N)")
+		statusRefresh     = flag.Int("status-refresh", 30, "Default auto-refresh interval in seconds for /status (0 disables; override with ?refresh=N)")
 	)
 	flag.Parse()
 
@@ -119,6 +129,9 @@ func Load() (*Config, error) {
 		MonitorDockerNetwork:     strings.TrimSpace(*monitorDockerNet),
 		MonitorDockerProbeImages: splitCSV(*monitorDockerImgs),
 		MonitorDockerPull:        *monitorDockerPull,
+		StatusLogSize:            *statusLogSize,
+		StatusLogLimit:           *statusLogLimit,
+		StatusRefresh:            *statusRefresh,
 	}
 
 	for _, t := range strings.Split(*tld, ",") {
@@ -210,6 +223,15 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("invalid monitor-public-dns entry %q", srv)
 			}
 		}
+	}
+	if c.StatusLogSize < 0 {
+		return fmt.Errorf("status-log-size must be >= 0")
+	}
+	if c.StatusLogLimit < 0 {
+		return fmt.Errorf("status-log-limit must be >= 0")
+	}
+	if c.StatusRefresh < 0 {
+		return fmt.Errorf("status-refresh must be >= 0")
 	}
 	return nil
 }
