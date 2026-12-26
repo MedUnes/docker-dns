@@ -255,6 +255,8 @@ examples for custom resolvers (dnsmasq, unbound, Pi-hole).
 
 ## DNS & Connectivity Monitoring
 
+The connectivity monitor and status dashboard were contributed by [@dennisbitsonline](https://github.com/dennisbitsonline) in [PR #6](https://github.com/MedUnes/docker-dns/pull/6).
+
 `docker-dns` includes a built-in periodic monitor (default: every `10m`) that inspects DNS configuration and verifies connectivity across Local/LAN, Internet, configured resolvers, public DNS, and Docker:
 
 - **Host & Docker DNS Settings + Drift Detection**: Parses `/etc/resolv.conf` and `/etc/docker/daemon.json`, warns when host `resolv.conf` is loopback-only (`127.0.0.53`/`127.0.0.1`) without explicit `"dns"` in `daemon.json`, and detects configuration drift via deterministic fingerprinting.
