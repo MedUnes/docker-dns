@@ -190,21 +190,33 @@ done
 echo ""
 echo "=== Phase 3: Install Docker inside container ==="
 
-docker exec "$CONTAINER_NAME" bash -c '
+docker exec "$CONTAINER_NAME" bash -ec '
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
-    apt-get install -y --no-install-recommends docker.io dnsutils >/dev/null 2>&1
+    apt-get install -y --no-install-recommends docker.io dnsutils >/dev/null
     # Trixie+ splits the CLI into a separate package
     if ! command -v docker &>/dev/null; then
-        apt-get install -y --no-install-recommends docker-cli >/dev/null 2>&1
+        apt-get install -y --no-install-recommends docker-cli >/dev/null
     fi
 '
+
+# Focal defaults to iptables-legacy, which cannot create Docker's NAT chains
+# on hosts that only provide nftables.
+case "$OS" in
+    focal|focal-desktop)
+        docker exec "$CONTAINER_NAME" update-alternatives --set iptables /usr/sbin/iptables-nft
+        docker exec "$CONTAINER_NAME" update-alternatives --set ip6tables /usr/sbin/ip6tables-nft
+        ;;
+esac
 
 # Docker-in-Docker: overlay-on-overlay fails, use vfs storage driver
 docker exec "$CONTAINER_NAME" mkdir -p /etc/docker
 docker exec "$CONTAINER_NAME" bash -c 'echo "{\"storage-driver\": \"vfs\"}" > /etc/docker/daemon.json'
 
-docker exec "$CONTAINER_NAME" systemctl enable --now docker
+if ! docker exec "$CONTAINER_NAME" systemctl enable --now docker; then
+    docker exec "$CONTAINER_NAME" journalctl -u docker.service -u containerd.service --no-pager -n 50 || true
+    exit 1
+fi
 echo "Waiting for Docker service..."
 wait_for_service "docker.service" 30
 docker exec "$CONTAINER_NAME" docker info --format '{{.ServerVersion}}' 2>/dev/null && echo "Docker is running inside the container."
