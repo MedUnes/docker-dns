@@ -138,9 +138,9 @@ func TestHTTPStatus_DashboardAndLogs(t *testing.T) {
 		t.Errorf("expected >= 2 log entries, got %d", len(data.Logs))
 	}
 
-	// 3. GET /logs with limit and level filter
+	// 3. Filter DNS warnings independently of host-dependent monitor warnings.
 	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/logs?limit=10&level=warn", nil))
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/logs?limit=10&source=dns&level=warn", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /logs code = %d, want 200", rec.Code)
 	}
@@ -153,8 +153,8 @@ func TestHTTPStatus_DashboardAndLogs(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &logsResp); err != nil {
 		t.Fatalf("decode /logs: %v", err)
 	}
-	if logsResp.Count != 1 || logsResp.Entries[0].Message != "query rate limited" {
-		t.Errorf("filtered /logs = %+v, want 1 warn entry", logsResp)
+	if logsResp.Count != 1 || len(logsResp.Entries) != 1 || logsResp.Entries[0].Message != "query rate limited" {
+		t.Errorf("filtered /logs = %+v, want 1 DNS warn entry", logsResp)
 	}
 
 	// 4. Method validation
