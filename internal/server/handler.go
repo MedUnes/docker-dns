@@ -20,11 +20,20 @@ func (s *Server) handleQuery(w dns.ResponseWriter, req *dns.Msg) {
 	s.metrics.QueriesTotal.Add(1)
 
 	// --- Rate limiting ---
+	clientIP, _, _ := net.SplitHostPort(w.RemoteAddr().String())
 	if s.rateLim != nil {
-		clientIP, _, _ := net.SplitHostPort(w.RemoteAddr().String())
 		if !s.rateLim.Allow(clientIP) {
 			s.metrics.RateLimited.Add(1)
 			s.log.Debug("rate limited", "client", clientIP)
+			qName := ""
+			if len(req.Question) > 0 {
+				qName = req.Question[0].Name
+			}
+			s.recordDNSLog("WARN", "query rate limited", map[string]any{
+				"client": clientIP,
+				"domain": qName,
+				"rcode":  dns.RcodeToString[dns.RcodeRefused],
+			})
 			refuseMsg := new(dns.Msg)
 			refuseMsg.SetRcode(req, dns.RcodeRefused)
 			_ = w.WriteMsg(refuseMsg)
@@ -58,9 +67,9 @@ func (s *Server) handleQuery(w dns.ResponseWriter, req *dns.Msg) {
 	s.log.Debug("query received", "domain", domain, "type", dns.TypeToString[q.Qtype])
 
 	if suffix := s.cfg.MatchLocalSuffix(domain); suffix != "" {
-		s.handleLocal(w, req, resp, q, domain, suffix, edns0UDPSize)
+		s.handleLocal(w, req, resp, q, domain, suffix, clientIP, edns0UDPSize)
 	} else {
-		s.handleForward(w, req, resp, q, edns0UDPSize)
+		s.handleForward(w, req, resp, q, clientIP, edns0UDPSize)
 	}
 }
 
@@ -72,6 +81,7 @@ func (s *Server) handleLocal(
 	q dns.Question,
 	domain string,
 	suffix string,
+	clientIP string,
 	udpSize uint16,
 ) {
 	// We only handle A and AAAA for container resolution.
@@ -85,6 +95,7 @@ func (s *Server) handleLocal(
 	resp.Authoritative = true
 
 	ips, ok := s.cache.Get(domain)
+	cached := ok
 	if ok {
 		s.metrics.CacheHits.Add(1)
 		s.log.Debug("cache hit", "domain", domain, "ips", ips)
@@ -110,6 +121,12 @@ func (s *Server) handleLocal(
 	if len(ips) == 0 {
 		// Authoritative NXDOMAIN: we own this TLD and the name is unknown.
 		s.log.Debug("NXDOMAIN", "domain", domain)
+		s.recordDNSLog("INFO", "local container not found", map[string]any{
+			"domain": strings.TrimSuffix(domain, "."),
+			"type":   dns.TypeToString[q.Qtype],
+			"rcode":  dns.RcodeToString[dns.RcodeNameError],
+			"client": clientIP,
+		})
 		resp.SetRcode(req, dns.RcodeNameError)
 		s.writeResponse(w, resp, udpSize)
 		return
@@ -137,6 +154,14 @@ func (s *Server) handleLocal(
 	}
 
 	s.log.Debug("local query answered", "domain", domain, "answers", len(resp.Answer))
+	s.recordDNSLog("INFO", "resolved container", map[string]any{
+		"domain": strings.TrimSuffix(domain, "."),
+		"type":   dns.TypeToString[q.Qtype],
+		"ips":    strings.Join(ips, ","),
+		"cached": cached,
+		"rcode":  dns.RcodeToString[dns.RcodeSuccess],
+		"client": clientIP,
+	})
 	s.writeResponse(w, resp, udpSize)
 }
 
@@ -146,6 +171,7 @@ func (s *Server) handleForward(
 	req *dns.Msg,
 	resp *dns.Msg,
 	q dns.Question,
+	clientIP string,
 	udpSize uint16,
 ) {
 	resp.Authoritative = false
@@ -173,6 +199,13 @@ func (s *Server) handleForward(
 	resp.Rcode = upstream.Rcode
 	resp.RecursionAvailable = upstream.RecursionAvailable
 
+	s.recordDNSLog("INFO", "forwarded query", map[string]any{
+		"domain":  strings.TrimSuffix(q.Name, "."),
+		"type":    dns.TypeToString[q.Qtype],
+		"rcode":   dns.RcodeToString[upstream.Rcode],
+		"answers": len(upstream.Answer),
+		"client":  clientIP,
+	})
 	s.writeResponse(w, resp, udpSize)
 }
 

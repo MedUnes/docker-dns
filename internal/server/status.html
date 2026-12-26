@@ -1,0 +1,945 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>docker-dns · Health Status</title>
+  <style>
+    :root {
+      --bg: #06090c;
+      --panel: #0d1117;
+      --card: #111720;
+      --surface: #161b22;
+      --border: #21262d;
+      --border-green: #1a3a2a;
+      --green: #00e676;
+      --green-dim: #00a152;
+      --green-bg: rgba(0, 230, 118, 0.12);
+      --amber: #e3b341;
+      --amber-bg: rgba(227, 179, 65, 0.14);
+      --red: #f85149;
+      --red-bg: rgba(248, 81, 73, 0.14);
+      --blue: #58a6ff;
+      --blue-bg: rgba(88, 166, 255, 0.12);
+      --slate: #8b949e;
+      --slate-bg: rgba(139, 148, 158, 0.14);
+      --text: #e6edf3;
+      --text-dim: #8b949e;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .page {
+      max-width: 1680px;
+      margin: 0 auto;
+      padding: 16px 20px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      min-height: 100vh;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 18px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .logo {
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      object-fit: contain;
+      filter: drop-shadow(0 0 14px rgba(0, 230, 118, 0.28));
+      flex-shrink: 0;
+    }
+
+    .brand-text h1 {
+      font-family: var(--mono);
+      font-size: 1.35rem;
+      font-weight: 700;
+      color: var(--green);
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .host-pill {
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: var(--blue);
+      background: var(--blue-bg);
+      border: 1px solid rgba(88, 166, 255, 0.25);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    .brand-meta {
+      margin-top: 3px;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--text-dim);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .brand-meta strong { color: var(--text); font-weight: 600; }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 0.85rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+    }
+
+    .status-badge.ok { color: var(--green); background: var(--green-bg); border-color: rgba(0, 230, 118, 0.35); }
+    .status-badge.warn { color: var(--amber); background: var(--amber-bg); border-color: rgba(227, 179, 65, 0.35); }
+    .status-badge.fail { color: var(--red); background: var(--red-bg); border-color: rgba(248, 81, 73, 0.35); }
+    .status-badge.pending, .status-badge.skip { color: var(--slate); background: var(--slate-bg); border-color: rgba(139, 148, 158, 0.3); }
+
+    .pulse-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: currentColor;
+      box-shadow: 0 0 8px currentColor;
+      animation: pulse 2s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
+    .refresh-pill {
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      color: var(--text-dim);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      border-radius: 8px;
+    }
+
+    .btn {
+      font-family: var(--mono);
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: border-color 0.15s, color 0.15s, background 0.15s;
+    }
+
+    .btn:hover:not(:disabled) {
+      border-color: var(--green-dim);
+      color: var(--green);
+      background: rgba(0, 230, 118, 0.08);
+    }
+
+    .btn:disabled { opacity: 0.55; cursor: wait; }
+
+    /* Diagnosis Banner */
+    .diagnosis-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      padding: 11px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      font-size: 0.9rem;
+    }
+
+    .diagnosis-bar.ok { border-left: 4px solid var(--green); background: linear-gradient(90deg, rgba(0, 230, 118, 0.07), var(--panel) 45%); }
+    .diagnosis-bar.warn { border-left: 4px solid var(--amber); background: linear-gradient(90deg, rgba(227, 179, 65, 0.09), var(--panel) 45%); }
+    .diagnosis-bar.fail { border-left: 4px solid var(--red); background: linear-gradient(90deg, rgba(248, 81, 73, 0.1), var(--panel) 45%); }
+    .diagnosis-bar.pending { border-left: 4px solid var(--slate); }
+
+    .diagnosis-main {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .diagnosis-label {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-dim);
+    }
+
+    .diagnosis-text { font-weight: 500; color: var(--text); }
+
+    .diagnosis-meta {
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      color: var(--text-dim);
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    /* KPI Row */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .kpi-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .kpi-title {
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-dim);
+    }
+
+    .kpi-value {
+      font-family: var(--mono);
+      font-size: 1.45rem;
+      font-weight: 700;
+      color: var(--text);
+      line-height: 1.15;
+    }
+
+    .kpi-value.green { color: var(--green); }
+    .kpi-value.amber { color: var(--amber); }
+    .kpi-value.red { color: var(--red); }
+
+    .kpi-sub {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      color: var(--text-dim);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .kpi-sub span strong { color: var(--text); font-weight: 600; }
+
+    /* Main 2-column content */
+    .main-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      gap: 14px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      min-height: 420px;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 11px 15px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .panel-title {
+      font-family: var(--mono);
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--green);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .panel-count {
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: var(--text-dim);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+
+    .filter-group {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .filter-btn {
+      font-family: var(--mono);
+      font-size: 0.7rem;
+      color: var(--text-dim);
+      background: transparent;
+      border: 1px solid transparent;
+      padding: 3px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .filter-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+    .filter-btn.active {
+      color: var(--green);
+      background: var(--green-bg);
+      border-color: rgba(0, 230, 118, 0.3);
+    }
+
+    .panel-body {
+      padding: 10px 12px;
+      overflow-y: auto;
+      flex: 1;
+      max-height: 62vh;
+    }
+
+    /* Healthpoints list */
+    .checks-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .check-row {
+      display: grid;
+      grid-template-columns: 60px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 11px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+
+    .check-row.fail { border-color: rgba(248, 81, 73, 0.45); background: rgba(248, 81, 73, 0.06); }
+    .check-row.warn { border-color: rgba(227, 179, 65, 0.4); background: rgba(227, 179, 65, 0.05); }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--mono);
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 3px 7px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+    }
+
+    .pill.ok { color: var(--green); background: var(--green-bg); border-color: rgba(0, 230, 118, 0.3); }
+    .pill.warn { color: var(--amber); background: var(--amber-bg); border-color: rgba(227, 179, 65, 0.3); }
+    .pill.fail { color: var(--red); background: var(--red-bg); border-color: rgba(248, 81, 73, 0.35); }
+    .pill.skip { color: var(--slate); background: var(--slate-bg); border-color: rgba(139, 148, 158, 0.25); }
+
+    .check-info { min-width: 0; }
+
+    .check-head {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    .check-name {
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text);
+      word-break: break-all;
+    }
+
+    .cat-tag {
+      font-family: var(--mono);
+      font-size: 0.65rem;
+      color: var(--blue);
+      background: var(--blue-bg);
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+
+    .check-msg {
+      margin-top: 3px;
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      color: var(--text-dim);
+      word-break: break-word;
+    }
+
+    .check-latency {
+      font-family: var(--mono);
+      font-size: 0.74rem;
+      color: var(--text-dim);
+      white-space: nowrap;
+      text-align: right;
+    }
+
+    /* Logs feed */
+    .logs-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-family: var(--mono);
+      font-size: 0.74rem;
+    }
+
+    .log-row {
+      display: grid;
+      grid-template-columns: 66px 52px 62px minmax(0, 1fr);
+      gap: 8px;
+      align-items: baseline;
+      padding: 6px 9px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      line-height: 1.4;
+    }
+
+    .log-row.ERROR { border-left: 3px solid var(--red); background: rgba(248, 81, 73, 0.06); }
+    .log-row.WARN { border-left: 3px solid var(--amber); background: rgba(227, 179, 65, 0.05); }
+    .log-row.INFO { border-left: 3px solid rgba(0, 230, 118, 0.35); }
+
+    .log-ts { color: var(--text-dim); font-size: 0.7rem; white-space: nowrap; }
+
+    .log-lvl {
+      font-size: 0.66rem;
+      font-weight: 700;
+      text-align: center;
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    .log-lvl.INFO { color: var(--green); background: var(--green-bg); }
+    .log-lvl.WARN { color: var(--amber); background: var(--amber-bg); }
+    .log-lvl.ERROR { color: var(--red); background: var(--red-bg); }
+    .log-lvl.DEBUG { color: var(--slate); background: var(--slate-bg); }
+
+    .log-src {
+      font-size: 0.67rem;
+      color: var(--blue);
+      background: var(--blue-bg);
+      text-align: center;
+      padding: 1px 5px;
+      border-radius: 4px;
+      white-space: nowrap;
+    }
+
+    .log-content { min-width: 0; word-break: break-word; }
+    .log-msg { color: var(--text); font-weight: 600; }
+    .log-attrs { color: var(--text-dim); margin-left: 6px; font-weight: 400; }
+    .log-attrs .k { color: #7ee787; }
+    .log-attrs .v { color: #c9d1d9; }
+
+    .empty-state {
+      padding: 32px 16px;
+      text-align: center;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      color: var(--text-dim);
+    }
+
+    /* Footer */
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      color: var(--text-dim);
+      padding: 2px 4px;
+    }
+
+    .footer a { color: var(--blue); text-decoration: none; }
+    .footer a:hover { text-decoration: underline; }
+
+    @media (max-width: 1120px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .main-grid { grid-template-columns: 1fr; }
+      .panel-body { max-height: none; }
+    }
+
+    @media (max-width: 640px) {
+      .kpi-grid { grid-template-columns: 1fr; }
+      .log-row { grid-template-columns: 60px 48px minmax(0, 1fr); }
+      .log-src { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div class="brand">
+        <img
+          class="logo"
+          src="https://github.com/MedUnes/docker-dns/raw/master/logo.png"
+          alt="docker-dns logo"
+          onerror="this.style.display='none'"
+        >
+        <div class="brand-text">
+          <h1>
+            docker-dns
+            <span class="host-pill" id="hostname">—</span>
+          </h1>
+          <div class="brand-meta">
+            <span>Listen: <strong id="cfg-listen">—</strong></span>
+            <span>TLDs: <strong id="cfg-tlds">—</strong></span>
+            <span>Upstreams: <strong id="cfg-resolvers">—</strong></span>
+            <span>Uptime: <strong id="uptime">—</strong></span>
+          </div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span class="status-badge pending" id="overall-badge">
+          <span class="pulse-dot"></span>
+          <span id="overall-label">PENDING</span>
+        </span>
+        <span class="refresh-pill" id="refresh-pill">Auto-refresh: —</span>
+        <button class="btn" id="run-btn" type="button">Run Check</button>
+      </div>
+    </header>
+
+    <section class="diagnosis-bar pending" id="diagnosis-bar">
+      <div class="diagnosis-main">
+        <span class="diagnosis-label">Diagnosis</span>
+        <span class="diagnosis-text" id="diagnosis-text">Waiting for initial monitor check…</span>
+      </div>
+      <div class="diagnosis-meta">
+        <span>Last check: <strong id="last-check">—</strong></span>
+        <span>DNS fingerprint: <strong id="dns-fp">—</strong></span>
+        <span>Drift: <strong id="dns-drift">—</strong></span>
+      </div>
+    </section>
+
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-title">DNS Healthpoints</div>
+        <div class="kpi-value green" id="kpi-health">—</div>
+        <div class="kpi-sub" id="kpi-health-sub">Waiting for monitor report</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">Host / Docker DNS</div>
+        <div class="kpi-value" id="kpi-dns-ns" style="font-size:1.05rem;">—</div>
+        <div class="kpi-sub" id="kpi-dns-sub">—</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">DNS Queries &amp; Cache</div>
+        <div class="kpi-value" id="kpi-queries">0</div>
+        <div class="kpi-sub" id="kpi-queries-sub">—</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-title">Docker &amp; Forward Traffic</div>
+        <div class="kpi-value" id="kpi-traffic">0</div>
+        <div class="kpi-sub" id="kpi-traffic-sub">—</div>
+      </div>
+    </section>
+
+    <main class="main-grid">
+      <section class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            DNS Healthpoints
+            <span class="panel-count" id="checks-count">0</span>
+          </div>
+          <div class="filter-group" id="cat-filters">
+            <button class="filter-btn active" data-cat="all" type="button">All</button>
+            <button class="filter-btn" data-cat="dns_config" type="button">DNS Config</button>
+            <button class="filter-btn" data-cat="local" type="button">Local</button>
+            <button class="filter-btn" data-cat="internet" type="button">Internet</button>
+            <button class="filter-btn" data-cat="resolver" type="button">Resolver</button>
+            <button class="filter-btn" data-cat="docker" type="button">Docker</button>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="checks-list" id="checks-list">
+            <div class="empty-state">No healthpoints recorded yet.</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            Recent DNS Logs
+            <span class="panel-count" id="logs-count">Last 0</span>
+          </div>
+          <div class="filter-group" id="log-filters">
+            <button class="filter-btn active" data-src="all" type="button">All</button>
+            <button class="filter-btn" data-src="dns" type="button">DNS</button>
+            <button class="filter-btn" data-src="monitor" type="button">Monitor</button>
+            <button class="filter-btn" data-src="server" type="button">Server</button>
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="logs-list" id="logs-list">
+            <div class="empty-state">No log entries captured yet.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div>
+        Endpoints:
+        <a href="/health">/health</a> ·
+        <a href="/monitor">/monitor</a> ·
+        <a href="/metrics">/metrics</a> ·
+        <a href="/logs">/logs</a>
+      </div>
+      <div id="footer-updated">Updated —</div>
+    </footer>
+  </div>
+
+  <script id="initial-data" type="application/json">{{.InitialJSON}}</script>
+  <script>
+    (function () {
+      let state = null;
+      let activeCategory = "all";
+      let activeLogSource = "all";
+      let refreshSec = 30;
+      let countdown = 30;
+
+      const params = new URLSearchParams(window.location.search);
+
+      function esc(str) {
+        return String(str == null ? "" : str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function fmtUptime(sec) {
+        sec = Math.max(0, Math.floor(sec || 0));
+        const d = Math.floor(sec / 86400);
+        const h = Math.floor((sec % 86400) / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        const s = sec % 60;
+        if (d > 0) return d + "d " + h + "h " + m + "m";
+        if (h > 0) return h + "h " + m + "m";
+        if (m > 0) return m + "m " + s + "s";
+        return s + "s";
+      }
+
+      function fmtTime(iso) {
+        if (!iso) return "—";
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return iso;
+        return d.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      }
+
+      function fmtDateTime(iso) {
+        if (!iso) return "—";
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return iso;
+        return d.toLocaleString([], { hour12: false });
+      }
+
+      function renderChecks(report) {
+        const listEl = document.getElementById("checks-list");
+        const countEl = document.getElementById("checks-count");
+        if (!report || !Array.isArray(report.checks) || report.checks.length === 0) {
+          countEl.textContent = "0";
+          listEl.innerHTML = '<div class="empty-state">Connectivity monitor disabled or waiting for first run.</div>';
+          return;
+        }
+
+        const filtered = activeCategory === "all"
+          ? report.checks
+          : report.checks.filter((c) => c.category === activeCategory);
+
+        countEl.textContent = filtered.length + " / " + report.checks.length;
+        if (filtered.length === 0) {
+          listEl.innerHTML = '<div class="empty-state">No healthpoints in category "' + esc(activeCategory) + '".</div>';
+          return;
+        }
+
+        listEl.innerHTML = filtered.map((c) => {
+          const st = esc(c.status || "skip");
+          const target = c.target ? ' <span style="color:var(--text-dim);font-weight:400;">(' + esc(c.target) + ')</span>' : "";
+          const latency = typeof c.duration_ms === "number" ? c.duration_ms + " ms" : "";
+          return (
+            '<div class="check-row ' + st + '">' +
+              '<span class="pill ' + st + '">' + st + '</span>' +
+              '<div class="check-info">' +
+                '<div class="check-head">' +
+                  '<span class="cat-tag">' + esc(c.category) + '</span>' +
+                  '<span class="check-name">' + esc(c.name) + target + '</span>' +
+                '</div>' +
+                '<div class="check-msg">' + esc(c.message) + '</div>' +
+              '</div>' +
+              '<div class="check-latency">' + esc(latency) + '</div>' +
+            '</div>'
+          );
+        }).join("");
+      }
+
+      function renderLogs(logs, logLimit) {
+        const listEl = document.getElementById("logs-list");
+        const countEl = document.getElementById("logs-count");
+        const all = Array.isArray(logs) ? logs : [];
+        const filtered = activeLogSource === "all"
+          ? all
+          : all.filter((e) => (e.source || "").toLowerCase() === activeLogSource);
+
+        countEl.textContent = "Showing " + filtered.length + " (limit " + (logLimit || all.length) + ")";
+        if (filtered.length === 0) {
+          listEl.innerHTML = '<div class="empty-state">No relevant DNS log entries captured yet.</div>';
+          return;
+        }
+
+        listEl.innerHTML = filtered.map((e) => {
+          const lvl = esc((e.level || "INFO").toUpperCase());
+          const src = esc(e.source || "server");
+          let attrsHtml = "";
+          if (e.attrs && typeof e.attrs === "object") {
+            const pairs = Object.keys(e.attrs).sort().map((k) => {
+              return '<span class="k">' + esc(k) + '</span>=<span class="v">' + esc(e.attrs[k]) + '</span>';
+            });
+            if (pairs.length > 0) {
+              attrsHtml = '<span class="log-attrs">' + pairs.join(" ") + '</span>';
+            }
+          }
+          return (
+            '<div class="log-row ' + lvl + '">' +
+              '<span class="log-ts">' + esc(fmtTime(e.timestamp)) + '</span>' +
+              '<span class="log-lvl ' + lvl + '">' + lvl + '</span>' +
+              '<span class="log-src">' + src + '</span>' +
+              '<div class="log-content">' +
+                '<span class="log-msg">' + esc(e.message) + '</span>' +
+                attrsHtml +
+              '</div>' +
+            '</div>'
+          );
+        }).join("");
+      }
+
+      function render(data) {
+        state = data;
+        refreshSec = typeof data.refresh_seconds === "number" ? data.refresh_seconds : 30;
+
+        document.getElementById("hostname").textContent = data.hostname || "localhost";
+        document.getElementById("cfg-listen").textContent = (data.server_config && data.server_config.listen_ip ? data.server_config.listen_ip + ":53" : "—");
+        document.getElementById("cfg-tlds").textContent = (data.server_config && data.server_config.tlds ? data.server_config.tlds.map((t) => "." + t).join(", ") : "—");
+        document.getElementById("cfg-resolvers").textContent = (data.server_config && data.server_config.resolvers ? data.server_config.resolvers.join(", ") : "—");
+        document.getElementById("uptime").textContent = fmtUptime(data.uptime_seconds);
+
+        const st = (data.overall_status || "pending").toLowerCase();
+        const badge = document.getElementById("overall-badge");
+        badge.className = "status-badge " + st;
+        const labelMap = { ok: "HEALTHY", warn: "DEGRADED", fail: "FAILURE", pending: "PENDING" };
+        document.getElementById("overall-label").textContent = labelMap[st] || st.toUpperCase();
+
+        const diagBar = document.getElementById("diagnosis-bar");
+        diagBar.className = "diagnosis-bar " + st;
+
+        const rep = data.monitor;
+        if (rep) {
+          document.getElementById("diagnosis-text").textContent = rep.diagnosis || "—";
+          document.getElementById("last-check").textContent = fmtDateTime(rep.timestamp) + " (" + rep.duration_ms + " ms)";
+          document.getElementById("dns-fp").textContent = (rep.dns_settings && rep.dns_settings.fingerprint) || "—";
+          const driftEl = document.getElementById("dns-drift");
+          if (rep.drift && rep.drift.detected) {
+            driftEl.textContent = "DETECTED";
+            driftEl.style.color = "var(--amber)";
+          } else {
+            driftEl.textContent = "none";
+            driftEl.style.color = "var(--green)";
+          }
+
+          const s = rep.summary || {};
+          const kpiH = document.getElementById("kpi-health");
+          kpiH.textContent = (s.ok || 0) + " / " + (s.total || 0) + " OK";
+          kpiH.className = "kpi-value " + (st === "fail" ? "red" : st === "warn" ? "amber" : "green");
+          document.getElementById("kpi-health-sub").innerHTML =
+            '<span>Warn: <strong>' + (s.warn || 0) + '</strong></span>' +
+            '<span>Fail: <strong>' + (s.fail || 0) + '</strong></span>' +
+            '<span>Skip: <strong>' + (s.skip || 0) + '</strong></span>';
+
+          const ds = rep.dns_settings || {};
+          const nsList = (ds.nameservers && ds.nameservers.length) ? ds.nameservers.join(", ") : "none";
+          document.getElementById("kpi-dns-ns").textContent = nsList;
+          const dockerDns = (ds.docker_dns && ds.docker_dns.length) ? ds.docker_dns.join(", ") : "default";
+          document.getElementById("kpi-dns-sub").innerHTML =
+            '<span>Loopback-only: <strong>' + (ds.loopback_only ? "yes" : "no") + '</strong></span>' +
+            '<span>Docker DNS: <strong>' + esc(dockerDns) + '</strong></span>';
+        } else {
+          document.getElementById("diagnosis-text").textContent = "Connectivity monitor is disabled or pending first check.";
+          document.getElementById("kpi-health").textContent = "—";
+          document.getElementById("kpi-health-sub").textContent = "Monitor unavailable";
+          document.getElementById("kpi-dns-ns").textContent = "—";
+          document.getElementById("kpi-dns-sub").textContent = "—";
+        }
+
+        const m = data.metrics || {};
+        document.getElementById("kpi-queries").textContent = (m.queries_total || 0).toLocaleString();
+        const hitRate = typeof m.cache_hit_rate === "number" ? m.cache_hit_rate.toFixed(1) + "%" : "0.0%";
+        document.getElementById("kpi-queries-sub").innerHTML =
+          '<span>Hit rate: <strong>' + hitRate + '</strong></span>' +
+          '<span>Cached: <strong>' + (m.cache_entries || 0) + '</strong></span>' +
+          '<span>Rate-lim: <strong>' + (m.rate_limited || 0) + '</strong></span>';
+
+        const totalTraffic = (m.docker_lookups || 0) + (m.forward_queries || 0);
+        document.getElementById("kpi-traffic").textContent = totalTraffic.toLocaleString();
+        const errs = (m.docker_errors || 0) + (m.forward_errors || 0);
+        document.getElementById("kpi-traffic-sub").innerHTML =
+          '<span>Docker: <strong>' + (m.docker_lookups || 0) + '</strong></span>' +
+          '<span>Fwd: <strong>' + (m.forward_queries || 0) + '</strong></span>' +
+          '<span>Errs: <strong style="color:' + (errs > 0 ? 'var(--red)' : 'var(--green)') + ';">' + errs + '</strong></span>';
+
+        renderChecks(rep);
+        renderLogs(data.logs, data.log_limit);
+
+        document.getElementById("footer-updated").textContent = "Updated " + fmtDateTime(data.generated_at);
+        updateRefreshLabel();
+      }
+
+      function updateRefreshLabel() {
+        const pill = document.getElementById("refresh-pill");
+        if (refreshSec <= 0) {
+          pill.textContent = "Auto-refresh: off";
+        } else {
+          pill.textContent = "Refresh in " + countdown + "s";
+        }
+      }
+
+      function buildDataURL() {
+        const q = new URLSearchParams();
+        if (params.has("logs")) q.set("logs", params.get("logs"));
+        if (params.has("refresh")) q.set("refresh", params.get("refresh"));
+        if (params.has("source")) q.set("source", params.get("source"));
+        if (params.has("level")) q.set("level", params.get("level"));
+        const qs = q.toString();
+        return "/status/data" + (qs ? "?" + qs : "");
+      }
+
+      async function fetchStatus() {
+        try {
+          const resp = await fetch(buildDataURL(), { cache: "no-store" });
+          if (!resp.ok) return;
+          const data = await resp.json();
+          countdown = typeof data.refresh_seconds === "number" ? data.refresh_seconds : refreshSec;
+          render(data);
+        } catch (err) {
+          console.error("status refresh failed:", err);
+        }
+      }
+
+      document.getElementById("run-btn").addEventListener("click", async () => {
+        const btn = document.getElementById("run-btn");
+        btn.disabled = true;
+        btn.textContent = "Checking…";
+        try {
+          await fetch("/monitor/run", { method: "POST" });
+          await fetchStatus();
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Run Check";
+        }
+      });
+
+      document.getElementById("cat-filters").addEventListener("click", (ev) => {
+        const btn = ev.target.closest(".filter-btn");
+        if (!btn) return;
+        activeCategory = btn.getAttribute("data-cat") || "all";
+        document.querySelectorAll("#cat-filters .filter-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        if (state) renderChecks(state.monitor);
+      });
+
+      document.getElementById("log-filters").addEventListener("click", (ev) => {
+        const btn = ev.target.closest(".filter-btn");
+        if (!btn) return;
+        activeLogSource = btn.getAttribute("data-src") || "all";
+        document.querySelectorAll("#log-filters .filter-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        if (state) renderLogs(state.logs, state.log_limit);
+      });
+
+      // Hydrate immediately from server-embedded JSON so dashboard rotations render with zero flicker.
+      try {
+        const raw = document.getElementById("initial-data").textContent;
+        const init = JSON.parse(raw);
+        refreshSec = typeof init.refresh_seconds === "number" ? init.refresh_seconds : 30;
+        countdown = refreshSec;
+        render(init);
+      } catch (err) {
+        fetchStatus();
+      }
+
+      setInterval(() => {
+        if (refreshSec <= 0) return;
+        countdown -= 1;
+        if (countdown <= 0) {
+          countdown = refreshSec;
+          fetchStatus();
+        } else {
+          updateRefreshLabel();
+        }
+      }, 1000);
+    })();
+  </script>
+</body>
+</html>

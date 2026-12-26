@@ -10,6 +10,7 @@ import (
 	"github.com/medunes/docker-dns/internal/cache"
 	"github.com/medunes/docker-dns/internal/config"
 	"github.com/medunes/docker-dns/internal/docker"
+	"github.com/medunes/docker-dns/internal/logbuf"
 	"github.com/medunes/docker-dns/internal/server"
 )
 
@@ -21,12 +22,15 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Structured JSON logger for production; swap to NewTextHandler for dev.
+	// Structured JSON logger for production; mirror INFO+ logs into the
+	// in-memory ring buffer exposed by /status and /logs.
 	var logLevel slog.Level
 	if err := logLevel.UnmarshalText([]byte(cfg.LogLevel)); err != nil {
 		logLevel = slog.LevelInfo
 	}
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel}))
+	recentLogs := logbuf.New(cfg.StatusLogSize)
+	baseHandler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel})
+	logger := slog.New(recentLogs.WrapHandler(baseHandler, slog.LevelInfo))
 	slog.SetDefault(logger)
 
 	// DNS record cache.
@@ -47,6 +51,7 @@ func main() {
 
 	// Assemble the DNS server.
 	srv := server.New(cfg, dnsCache, dockerClient, logger)
+	srv.SetLogBuffer(recentLogs)
 
 	// Capture SIGINT / SIGTERM for graceful shutdown.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
